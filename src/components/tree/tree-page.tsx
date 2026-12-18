@@ -44,7 +44,7 @@ import { DelayedFileSkeleton, DiffSkeleton, hideStaticSplash } from '../layout/s
 import { CodeIcon, EditorIcon, FileIcon } from '../ui/icon';
 import { useEditorName } from '../../hooks/use-editor-name';
 import { handleCopyShortcut } from '../../lib/file-copy';
-import { useRestoredScroll, useViewState } from '../../lib/view-state';
+import { useRestoredScroll, useViewState, writeViewState } from '../../lib/view-state';
 import { useRepoPath } from '../../hooks/use-repo';
 import { ViewedPrFilesNotice } from '../../features/pr/viewed-pr-files-notice';
 import { requestSearchFocus } from '../../features/code-search/code-search';
@@ -54,6 +54,8 @@ import { CopyPathButton } from '../ui/copy-path-button';
 import { TREE_REF } from '../../lib/types';
 import { useGitHubPr } from '../../hooks/use-repo-state';
 import { TreePrContext } from './tree-source';
+import type { FileRef } from '../../lib/file-refs';
+import { useCodeJumpHandler } from '../../lib/code-jump';
 
 function formatTreeThreadsForCopy(threads: CommentThread[]): string {
   const unresolvedThreads = threads.filter(
@@ -313,7 +315,39 @@ export function TreePage() {
     [navPath, navType, queryClient, paths, scrollToThreadElement, setNav, pr],
   );
 
-  const targetLine = Number(searchParams.get('line')) || null;
+  const rawLine = searchParams.get('line');
+  const lineMatch = rawLine ? /^(\d+)(?:-(\d+))?$/.exec(rawLine) : null;
+  const targetLine = lineMatch ? Number(lineMatch[1]) || null : null;
+  const targetEndLine = lineMatch?.[2] ? Number(lineMatch[2]) || undefined : undefined;
+
+  const handleJumpToCode = useCallback((ref: FileRef) => {
+    if (navType === 'file' && navPath === ref.path) {
+      if (ref.line) {
+        if (isRenderableFile(navPath) && previewMode === 'preview') {
+          setPreviewMode('code');
+          const next = new URLSearchParams(searchParams);
+          next.set('line', ref.endLine && ref.endLine > ref.line ? `${ref.line}-${ref.endLine}` : String(ref.line));
+          setSearchParams(next, { replace: true });
+          return;
+        }
+        fileViewerRef.current?.revealLine(ref.line, ref.endLine);
+        return;
+      }
+      fileViewerRef.current?.clearHighlight();
+      mainRef.current?.scrollTo({ top: 0 });
+      return;
+    }
+    writeViewState(`tree:scroll:file:${ref.path}`, 0);
+    const next: Record<string, string> = { path: ref.path, type: 'file' };
+    if (prParam !== null) {
+      next.pr = String(prParam);
+    }
+    if (ref.line) {
+      next.line = ref.endLine && ref.endLine > ref.line ? `${ref.line}-${ref.endLine}` : String(ref.line);
+    }
+    setSearchParams(next);
+  }, [navType, navPath, prParam, previewMode, setPreviewMode, searchParams, setSearchParams]);
+  useCodeJumpHandler(handleJumpToCode);
 
   const handleOpenSearchResult = useCallback((target: SearchTarget) => {
     setSearchParams({ path: target.path, type: 'file', line: String(target.line) });
@@ -326,7 +360,7 @@ export function TreePage() {
     }
   }, [targetLine, navType, navPath, previewMode, setPreviewMode]);
 
-  // A link to a line (the guide's "may break" list): scroll to it once the file's rows exist, then drop the param.
+  // A link to a line or range (chat, search, guide): scroll to it once the file's rows exist, then drop the param.
   useEffect(() => {
     if (!targetLine || navType !== 'file') {
       return;
@@ -334,7 +368,7 @@ export function TreePage() {
     let left = 30;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tryReveal = () => {
-      if (fileViewerRef.current?.revealLine(targetLine) || left-- <= 0) {
+      if (fileViewerRef.current?.revealLine(targetLine, targetEndLine) || left-- <= 0) {
         const next = new URLSearchParams(searchParams);
         next.delete('line');
         setSearchParams(next, { replace: true });
@@ -344,7 +378,7 @@ export function TreePage() {
     };
     tryReveal();
     return () => clearTimeout(timer);
-  }, [targetLine, navType, navPath, searchParams, setSearchParams]);
+  }, [targetLine, targetEndLine, navType, navPath, searchParams, setSearchParams]);
 
   const targetThreadId = searchParams.get('thread');
   const handledTarget = useRef<string | null>(null);

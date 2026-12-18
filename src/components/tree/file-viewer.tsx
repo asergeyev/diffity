@@ -1,6 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { markBlock } from '../../features/guide/guide-focus';
 import { canHighlight, useHighlighter } from '../../hooks/use-highlighter';
 import { useLineSelection } from '../../hooks/use-line-selection';
 import type { CommentThread as CommentThreadType, CommentAuthor, LineSelection, SubmitOptions } from '../comments/types';
@@ -29,8 +28,10 @@ interface FileViewerProps {
 export interface FileViewerHandle {
   /** Scrolls the thread's line into view; false when the thread is not on this file. */
   revealThread: (threadId: string) => boolean;
-  /** Scrolls a line to the middle and marks it; false until the file's content is loaded. */
-  revealLine: (line: number) => boolean;
+  /** Scrolls a line or range into view and marks it; false until the file's content and scroller are ready. */
+  revealLine: (line: number, endLine?: number) => boolean;
+  /** Clears any active line or range highlight. */
+  clearHighlight: () => void;
 }
 
 const CURRENT_AUTHOR: CommentAuthor = { name: 'You', type: 'user' };
@@ -101,6 +102,7 @@ export const FileViewer = forwardRef<FileViewerHandle, FileViewerProps>(function
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [expandedLines, setExpandedLines] = useState<Set<number>>(() => new Set());
+  const [focusedRange, setFocusedRange] = useState<{ start: number; end: number; tick: number } | null>(null);
 
   useLayoutEffect(() => {
     const table = tableRef.current;
@@ -164,27 +166,33 @@ export const FileViewer = forwardRef<FileViewerHandle, FileViewerProps>(function
       revealLine(thread.endLine);
       return true;
     },
-    revealLine: (line: number) => {
-      if (content.length === 0) {
+    revealLine: (line: number, endLine?: number) => {
+      if (content.length === 0 || !scrollElement) {
         return false;
       }
-      revealLine(line);
-      // The row mounts once the virtualiser has scrolled there.
-      let frames = 20;
-      const mark = () => {
-        const row = tableRef.current?.querySelector(`[data-find-line="${line}"]`)?.closest('tr');
-        if (row) {
-          markBlock([row]);
-          return;
-        }
-        if (frames-- > 0) {
-          requestAnimationFrame(mark);
-        }
-      };
-      requestAnimationFrame(mark);
+      const start = Math.min(Math.max(line, 1), content.length);
+      const end = Math.min(Math.max(endLine && endLine > start ? endLine : start, start), content.length);
+      virtualizer.scrollToIndex(start - 1, { align: end - start >= 6 ? 'start' : 'center' });
+      setFocusedRange((prev) => ({ start, end, tick: (prev?.tick ?? 0) + 1 }));
       return true;
     },
-  }), [fileThreads, revealLine, content.length]);
+    clearHighlight: () => {
+      setFocusedRange(null);
+    },
+  }), [fileThreads, revealLine, content.length, scrollElement, virtualizer]);
+
+  // Restart the arrival pulse when jumping onto the same range again.
+  useEffect(() => {
+    if (!focusedRange || !tableRef.current) {
+      return;
+    }
+    const rows = Array.from(tableRef.current.querySelectorAll('tr.guide-line-focus'));
+    for (const row of rows) {
+      row.classList.remove('guide-line-focus');
+      void (row as HTMLElement).offsetWidth;
+      row.classList.add('guide-line-focus');
+    }
+  }, [focusedRange?.tick]);
 
   const findSource = useMemo<FindSource>(() => ({
     label: 'file',
@@ -301,10 +309,13 @@ export const FileViewer = forwardRef<FileViewerHandle, FileViewerProps>(function
     const selected = isLineSelected(lineNum);
     const lineThreads = threadsByLine.get(lineNum);
     const showForm = pendingSelection && pendingEndLine === lineNum;
+    const focused = focusedRange !== null && lineNum >= focusedRange.start && lineNum <= focusedRange.end;
+    const focusTop = focused && lineNum === focusedRange.start;
+    const focusBottom = focused && lineNum === focusedRange.end;
 
     return (
       <>
-        <tr className='group/row'>
+        <tr className={cn('group/row', focused && 'guide-line-focus', focusTop && 'guide-range-top', focusBottom && 'guide-range-bottom')}>
           <CommentLineNumber
             lineNumber={lineNum}
             isSelected={selected}
