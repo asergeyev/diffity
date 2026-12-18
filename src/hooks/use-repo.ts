@@ -46,8 +46,8 @@ export function useRepoNav() {
     navigate(view ? `${location}${location.includes('?') ? '&' : '?'}view=${view}` : location);
   }, [navigate, repoPath, base]);
 
-  /** Without a path, Files opens where you left it, with the sidebar showing; `line` scrolls a file to that line and marks it. */
-  const toTree = useCallback((path?: string, type?: 'file' | 'dir', line?: number) => {
+  /** Without a path, Files opens where you left it, with the sidebar showing; `line` (and optional `endLine`) scrolls a file there and marks it. */
+  const toTree = useCallback((path?: string, type?: 'file' | 'dir', line?: number, endLine?: number) => {
     const pr = viewedPrOnScreen();
     if (path === undefined) {
       setSidebarCollapsed(false);
@@ -68,7 +68,7 @@ export function useRepoNav() {
       params.set('type', 'file');
     }
     if (type === 'file' && line) {
-      params.set('line', String(line));
+      params.set('line', endLine && endLine > line ? `${line}-${endLine}` : String(line));
     }
     const query = params.toString();
     navigate(`${base}/tree${query ? `?${query}` : ''}`);

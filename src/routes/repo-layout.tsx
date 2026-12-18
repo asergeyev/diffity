@@ -1,7 +1,7 @@
-import { Suspense, useEffect, useLayoutEffect, useRef } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Outlet, useLocation, useSearchParams } from 'react-router';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRepoPathOrNull, setRepoPath } from '../lib/api';
 import * as tauri from '../lib/tauri';
 import { isTauri } from '../lib/platform';
@@ -33,6 +33,11 @@ import { useBranches, useGitHubPr, useGitStatus, useRememberBranchPr } from '../
 import { useUncommittedPaths } from '../components/layout/diff-context-bar';
 import { useRepoThreads } from '../hooks/use-repo-threads';
 import { useEditorNameState } from '../hooks/use-editor-name';
+import { treePathsOptions } from '../queries/tree';
+import { viewedPrNumber } from '../lib/pr-ref';
+import { buildFileRefIndex } from '../lib/file-refs';
+import { useCodeJumpStore } from '../lib/code-jump';
+import { writeViewState } from '../lib/view-state';
 
 function repoName(repoPath: string) {
   return repoPath.split('/').filter(Boolean).pop() ?? 'repository';
@@ -151,6 +156,52 @@ function RepoPrefetch() {
   return null;
 }
 
+/** Keeps the active repository's file index and fallback jump handler up to date for chat and comment links. */
+function CodeJumpHost() {
+  const repoPath = useRepoPath();
+  const nav = useRepoNav();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const { details: branchPr } = useGitHubPr();
+  const prParam = location.pathname.endsWith('/tree')
+    ? Number(params.get('pr')) || null
+    : location.pathname.endsWith('/diff')
+      ? viewedPrNumber(params.get('ref'))
+      : null;
+  const pr = prParam !== null && branchPr?.prNumber !== prParam ? prParam : null;
+  const { data: tree } = useQuery(treePathsOptions(pr));
+  const treePaths = tree?.paths;
+  const uncommitted = useUncommittedPaths();
+  const diffPaths = useCodeJumpStore((state) => state.diffPaths);
+  // The full listing is not refetched on every repo change; files created since it loaded come from the uncommitted
+  // list, which is. Keyed on its paths: that list refetches on every write, and a new index re-renders every message.
+  const createdKey = pr === null && uncommitted ? [...uncommitted].join('\0') : '';
+  const fileIndex = useMemo(() => {
+    const created = createdKey ? createdKey.split('\0') : [];
+    return buildFileRefIndex(repoPath, diffPaths, [...(treePaths ?? []), ...created]);
+  }, [repoPath, diffPaths, treePaths, createdKey]);
+
+  useEffect(() => {
+    useCodeJumpStore.setState({ fileIndex });
+    return () => {
+      useCodeJumpStore.setState((state) => (state.fileIndex === fileIndex ? { fileIndex: null } : state));
+    };
+  }, [fileIndex]);
+
+  useEffect(() => {
+    const fallback = (ref: { path: string; line?: number; endLine?: number }) => {
+      writeViewState(`tree:scroll:file:${ref.path}`, 0);
+      nav.toTree(ref.path, 'file', ref.line, ref.endLine);
+    };
+    useCodeJumpStore.setState({ fallback });
+    return () => {
+      useCodeJumpStore.setState((state) => (state.fallback === fallback ? { fallback: null } : state));
+    };
+  }, [nav]);
+
+  return null;
+}
+
 export function RepoLayout() {
   const repoPath = useRepoPath();
   const client = useQueryClient();
@@ -215,6 +266,7 @@ export function RepoLayout() {
   return (
     <>
       <RepoPrefetch />
+      <CodeJumpHost />
       <RailFrame>
         <div className="window-columns flex h-screen">
         <div className="flex-1 min-w-0 relative">

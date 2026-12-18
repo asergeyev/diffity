@@ -14,6 +14,10 @@ import { SuggestionBlock } from '../../features/suggestions/suggestion-block';
 import { GuideRefLink } from '../../features/guide/guide-ref-link';
 import { refFromHref } from '../../features/guide/guide-refs';
 import { CopyPathButton } from '../ui/copy-path-button';
+import { FileRefLink } from '../ui/file-ref-link';
+import { useEditorName } from '../../hooks/use-editor-name';
+import { useCodeJumpStore } from '../../lib/code-jump';
+import { fileRefFromHref, rehypeFileRefHrefs, rehypeFileRefs } from '../../lib/file-refs';
 
 interface MarkdownContentProps {
   content: string;
@@ -23,6 +27,8 @@ export const MarkdownContent = memo(function MarkdownContent(props: MarkdownCont
   const { content } = props;
   const { highlight } = useHighlighter();
   const theme = useThemeStore((state) => state.theme);
+  const fileIndex = useCodeJumpStore((state) => state.fileIndex);
+  const editorName = useEditorName();
 
   const components = useMemo<Components>(() => ({
     p({ children }) {
@@ -38,6 +44,14 @@ export const MarkdownContent = memo(function MarkdownContent(props: MarkdownCont
       const guideRef = refFromHref(href);
       if (guideRef) {
         return <GuideRefLink guideRef={guideRef} />;
+      }
+      const parsedFileRef = fileRefFromHref(href);
+      if (parsedFileRef) {
+        return (
+          <FileRefLink fileRef={parsedFileRef.ref} code={parsedFileRef.code} editorName={editorName}>
+            {children}
+          </FileRefLink>
+        );
       }
       return (
         <a href={href} className="text-text underline decoration-text-muted/50 underline-offset-2 hover:decoration-text" target="_blank" rel="noopener noreferrer">
@@ -149,13 +163,20 @@ export const MarkdownContent = memo(function MarkdownContent(props: MarkdownCont
         <td className="border border-border px-2 py-1">{children}</td>
       );
     },
-  }), [highlight, theme]);
+  }), [highlight, theme, editorName]);
 
   const rail = useProjectDirectory((state) => state.rail);
   const folders = useProjectDirectory((state) => state.folders);
   const rehypePlugins = useMemo(
-    () => [rehypeRaw, rehypeSanitize, rehypeMentions, rehypeProjectMentions(knownProjects({ rail, folders }))],
-    [rail, folders],
+    () => [
+      rehypeRaw,
+      ...(fileIndex ? [rehypeFileRefHrefs(fileIndex)] : []),
+      rehypeSanitize,
+      rehypeMentions,
+      rehypeProjectMentions(knownProjects({ rail, folders })),
+      ...(fileIndex ? [rehypeFileRefs(fileIndex)] : []),
+    ],
+    [rail, folders, fileIndex],
   );
 
   return (
