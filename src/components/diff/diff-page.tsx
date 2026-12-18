@@ -42,7 +42,7 @@ import type { CommentThread, LineSelection } from '../comments/types';
 import { DiffBar, hiddenFilesLabel, SPLIT_NO_ROOM, SPLIT_NO_ROOM_HINT } from './view-options';
 import { ViewBar, ViewPicker } from '../layout/view-picker';
 import { TaskRunBar } from '../../features/tasks/task-run-bar';
-import { repoBase } from '../../hooks/use-repo';
+import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { errorMessage, getRepoPath, parseCommitRef } from '../../lib/api';
 import { enterLargeDiffScope } from '../../lib/large-diff';
 import { readViewMemory, writeViewMemory } from '../../lib/view-memory';
@@ -69,7 +69,7 @@ import { useHotkeys } from 'react-hotkeys-hook';
 import { GuideSidebar, GuideSidebarEmpty } from '../../features/guide/guide-sidebar';
 import { GuideReader } from '../../features/guide/guide-reader';
 import { GuideRefContext, type GuideRef, type GuideRefs } from '../../features/guide/guide-refs';
-import { focusGuideLine } from '../../features/guide/guide-focus';
+import { clearGuideFocus, focusGuideLine } from '../../features/guide/guide-focus';
 import { GuideBarStatus, GuideStart } from '../../features/guide/guide-start';
 import { isGuideStale, readingChapters, stepLabel } from '../../features/guide/guide-model';
 import { deleteGuide, OVERVIEW_STEP, startGuide, useGuide, useGuideRun, type GuideStep } from '../../features/guide/use-guide';
@@ -80,6 +80,8 @@ import { ReviewKeys } from '../layout/review-keys';
 import { requestSearchFocus } from '../../features/code-search/code-search';
 import { TaskRoundFooter } from '../../features/tasks/round-footer';
 import type { SearchTarget } from '../../features/code-search/sidebar-search';
+import type { FileRef } from '../../lib/file-refs';
+import { useCodeJumpDiffPaths, useCodeJumpHandler } from '../../lib/code-jump';
 
 const NO_THREADS: CommentThread[] = [];
 
@@ -130,6 +132,7 @@ export function DiffPage(props: DiffPageProps) {
   const [pendingSelection, setPendingSelection] = useState<LineSelection | null>(() => readViewMemory<LineSelection | null>(refParam, 'composer', null));
   const location = useLocation();
   const navigate = useNavigate();
+  const nav = useRepoNav();
   const mainRef = useRef<HTMLElement | null>(null);
   const diffViewRef = useRef<DiffViewHandle>(null);
   const currentFileIdx = useRef(0);
@@ -242,6 +245,7 @@ export function DiffPage(props: DiffPageProps) {
       focusGuideLine({ path, line: line.line, endLine: line.endLine, side: line.side });
       return;
     }
+    clearGuideFocus();
     focusFileElement(path);
   }, [chapters, setGuideStep, setActiveFile]);
 
@@ -482,6 +486,115 @@ export function DiffPage(props: DiffPageProps) {
     setActiveFile(path);
     diffViewRef.current?.scrollToFile(path);
   }, [setActiveFile, guideOpen, revealInGuide]);
+
+  // A jump clicked before the diff arrives; the effect below replays it once the diff (or its error) is in.
+  const pendingJumpRef = useRef<FileRef | null>(null);
+
+  const handleJumpToCode = useCallback((ref: FileRef) => {
+    const openInFiles = (message: string) => {
+      const back = `${location.pathname}${location.search}`;
+      writeViewState(`tree:scroll:file:${ref.path}`, 0);
+      nav.toTree(ref.path, 'file', ref.line, ref.endLine);
+      toast(message, {
+        action: { label: 'Back to Diff', onClick: () => navigate(back) },
+      });
+    };
+
+    if (!diff) {
+      if (error) {
+        openInFiles('The diff did not load, so it opened in Files');
+      } else {
+        pendingJumpRef.current = ref;
+      }
+      return;
+    }
+
+    // Only a rename's old path names the same file; a copy's source is another file, unchanged here.
+    const file = diff.files.find((item) => getFilePath(item) === ref.path)
+      ?? diff.files.find((item) => item.status === 'renamed' && item.oldPath === ref.path);
+    if (!file) {
+      const hidden = diff.hiddenFiles?.includes(ref.path);
+      openInFiles(hidden ? 'That file is hidden from this diff, so it opened in Files' : 'That file has no changes here, so it opened in Files');
+      return;
+    }
+
+    const path = getFilePath(file);
+    const noCodeLines = file.isBinary || (!file.patchOmitted && file.hunks.length === 0);
+    if (ref.line && noCodeLines && file.status !== 'deleted') {
+      openInFiles('That file has no text diff here, so it opened in Files');
+      return;
+    }
+
+    setCollapsedFiles((prev) => {
+      if (!prev.has(path)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+    if (deferReason(file)) {
+      loadHeldBackFile(path);
+    }
+    setActiveFile(path);
+
+    const side = file.status === 'deleted' ? 'old' : 'new';
+    const targetLine = ref.line ? { line: ref.line, endLine: ref.endLine, side } as const : undefined;
+
+    if (guideOpen) {
+      revealInGuide(path, undefined, true, targetLine);
+      return;
+    }
+    if (guideMode) {
+      setMode('files');
+    }
+    if (!targetLine) {
+      clearGuideFocus();
+      if (diffViewRef.current) {
+        diffViewRef.current.scrollToFile(path);
+      } else {
+        requestAnimationFrame(() => diffViewRef.current?.scrollToFile(path));
+      }
+      return;
+    }
+    if (diffViewRef.current) {
+      diffViewRef.current.revealFile(path);
+    } else {
+      requestAnimationFrame(() => diffViewRef.current?.revealFile(path));
+    }
+    focusGuideLine({ path, line: targetLine.line, endLine: targetLine.endLine, side: targetLine.side });
+  }, [diff, error, location.pathname, location.search, nav, navigate, setActiveFile, guideOpen, guideMode, setMode, revealInGuide]);
+
+  useEffect(() => {
+    const ref = pendingJumpRef.current;
+    if (ref && (diff || error)) {
+      pendingJumpRef.current = null;
+      handleJumpToCode(ref);
+    }
+  }, [diff, error, handleJumpToCode]);
+
+  // The focus target is app-wide and FileCards expand, pin and show Source for it, so it must not outlive this diff;
+  // neither may a jump still waiting for this diff to load.
+  useEffect(() => () => {
+    clearGuideFocus();
+    pendingJumpRef.current = null;
+  }, [refParam]);
+
+  const diffRefPaths = useMemo(() => {
+    if (!diff) {
+      return null;
+    }
+    const paths: string[] = [];
+    for (const file of diff.files) {
+      paths.push(getFilePath(file));
+      if (file.status === 'renamed' && file.oldPath && file.oldPath !== file.newPath) {
+        paths.push(file.oldPath);
+      }
+    }
+    return paths;
+  }, [diff]);
+  useCodeJumpDiffPaths(diffRefPaths);
+  useCodeJumpHandler(handleJumpToCode);
 
   const handleOpenSearchResult = useCallback((target: SearchTarget) => {
     if (!target.inDiff) {

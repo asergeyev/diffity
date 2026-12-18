@@ -7,14 +7,8 @@ import type { LineRenderProps } from '../comments/types';
 import { HunkBlock } from './hunk-block';
 import { HunkBlockSplit } from './hunk-block-split';
 import type { ChangeActionsConfig } from './change-actions';
+import type { GapExpansion } from '../../lib/context-expansion';
 import { buildExpansionSyntaxMap, renderExpansionRows } from './render-expansion-rows';
-
-interface GapExpansion {
-  fromTop: number;
-  fromBottom: number;
-  linesFromTop: DiffLineType[];
-  linesFromBottom: DiffLineType[];
-}
 
 interface HunkWithGapProps extends LineRenderProps {
   hunk: DiffHunk;

@@ -16,7 +16,8 @@ import { filePatchOptions } from '../../queries/diff';
 import { buildSyntaxMap, HIGHLIGHT_MAX_ROWS, planSyntaxSources, runInSteps, tokenizeSources, type SideTokens } from '../../lib/syntax-lines';
 import { loadHeldBackFile, useHeldBackLoaded } from '../../lib/large-diff';
 import { LazySlice } from './lazy-slice';
-import { useGuideFocusLine } from '../../features/guide/guide-focus';
+import { beginFocusExpansion, endFocusExpansion, useGuideFocusTarget } from '../../features/guide/guide-focus';
+import type { GuideRef } from '../../features/guide/guide-refs';
 import { Spinner } from '../icons/spinner';
 import { buttonOutline } from '../ui/button-styles';
 import { cn } from '../../lib/cn';
@@ -26,7 +27,7 @@ import { isRenderableFile } from '../../lib/file-types';
 import { RichDiffViewer } from './rich-diff-viewer';
 import { BinaryDiffViewer } from './binary-diff-viewer';
 import { ConfirmDialog } from '../ui/confirm-dialog';
-import { computeGaps, createContextLines, getExpandRange, type ExpandableGap } from '../../lib/context-expansion';
+import { computeGaps, createContextLines, expandGapToInclude, gapsNeedingExpansion, getExpandRange, type ExpandableGap, type GapExpansion } from '../../lib/context-expansion';
 import { fileContentOptions } from '../../queries/file';
 import type { CommentActions } from '../../hooks/use-comment-actions';
 import type { CommentThread } from '../comments/types';
@@ -112,12 +113,11 @@ interface FileCardProps extends FileBlockProps {
   loadingPatch: boolean;
 }
 
-interface GapExpansion {
-  fromTop: number;
-  fromBottom: number;
-  linesFromTop: DiffLineType[];
-  linesFromBottom: DiffLineType[];
-}
+/**
+ * Jump targets that already switched their file from Preview to Source. A target stays set after its jump, so without
+ * this the switch would undo every later Preview click; the set outlives a FileCard remount.
+ */
+const sourceShownFor = new WeakSet<GuideRef>();
 
 function similarityTitle(file: DiffFile): string | undefined {
   if ((file.status !== 'renamed' && file.status !== 'copied') || file.similarityIndex === undefined) {
@@ -709,11 +709,99 @@ function FileCard(props: FileCardProps) {
     return set;
   }, [fileThreads, pendingSelection, filePath]);
   const findKey = useCurrentFindKey(filePath);
-  const guideLine = useGuideFocusLine(filePath);
-  const isPinnedSlice = (hunk: DiffHunk) => (pinnedLines.size > 0 || findKey !== null || guideLine !== null) && hunk.lines.some((line) =>
-    (line.oldLineNumber !== null && pinnedLines.has(`old:${line.oldLineNumber}`)) || (line.newLineNumber !== null && pinnedLines.has(`new:${line.newLineNumber}`))
-    || (findKey !== null && diffLineKey(line) === findKey)
-    || (guideLine !== null && ((line.oldLineNumber !== null && guideLine === `old:${line.oldLineNumber}`) || (line.newLineNumber !== null && guideLine === `new:${line.newLineNumber}`))));
+  const focusTarget = useGuideFocusTarget(filePath);
+  const expansionsRef = useRef(expansions);
+  expansionsRef.current = expansions;
+
+  useEffect(() => {
+    if (!focusTarget?.line || !renderable || sourceShownFor.has(focusTarget)) {
+      return;
+    }
+    sourceShownFor.add(focusTarget);
+    if (richView) {
+      setRichView(false);
+    }
+  }, [focusTarget, richView, renderable, setRichView]);
+
+  useEffect(() => {
+    if (!focusTarget?.line || !rendersLines || gaps.length === 0) {
+      return;
+    }
+    const start = focusTarget.line;
+    const end = focusTarget.endLine && focusTarget.endLine > start ? focusTarget.endLine : start;
+    const needed = gapsNeedingExpansion(gaps, expansionsRef.current, start, end, focusTarget.side);
+    if (needed.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    let ended = false;
+    const finish = () => {
+      if (!ended) {
+        ended = true;
+        endFocusExpansion();
+      }
+    };
+    beginFocusExpansion();
+    queryClient
+      .ensureQueryData(fileContentOptions(fileContentPath, true, baseRef))
+      .then((lines) => {
+        if (cancelled) {
+          return;
+        }
+        setExpansions((prev) => {
+          let next: Map<string, GapExpansion> | null = null;
+          for (const gap of needed) {
+            const updated = expandGapToInclude(gap, prev.get(gap.id), lines, start, end, focusTarget.side);
+            if (updated) {
+              next ??= new Map(prev);
+              next.set(gap.id, updated);
+            }
+          }
+          return next ?? prev;
+        });
+      })
+      .catch(() => undefined)
+      .finally(finish);
+    return () => {
+      cancelled = true;
+      finish();
+    };
+  }, [focusTarget, rendersLines, gaps, queryClient, fileContentPath, baseRef, setExpansions]);
+
+  const gapOverlapsFocus = (gap: ExpandableGap | undefined): boolean => {
+    if (!gap || !focusTarget?.line) {
+      return false;
+    }
+    const start = focusTarget.line;
+    const end = focusTarget.endLine && focusTarget.endLine > start ? focusTarget.endLine : start;
+    const gapStart = focusTarget.side === 'old' ? gap.oldStart : gap.newStart;
+    const gapEnd = focusTarget.side === 'old' ? gap.oldEnd : gap.newEnd;
+    return start <= gapEnd && end >= gapStart;
+  };
+
+  const isPinnedSlice = (unit: { hunk: DiffHunk; index: number; first: boolean }) => {
+    if (unit.first) {
+      const attachedGap = unit.index === 0 ? gapMap.get('top') : gapMap.get(`between-${unit.index - 1}`);
+      if (gapOverlapsFocus(attachedGap)) {
+        return true;
+      }
+    }
+    if (pinnedLines.size === 0 && findKey === null && !focusTarget?.line) {
+      return false;
+    }
+    const focusStart = focusTarget?.line ?? null;
+    const focusEnd = focusStart !== null && focusTarget?.endLine && focusTarget.endLine > focusStart ? focusTarget.endLine : focusStart;
+    return unit.hunk.lines.some((line) =>
+      (line.oldLineNumber !== null && pinnedLines.has(`old:${line.oldLineNumber}`))
+      || (line.newLineNumber !== null && pinnedLines.has(`new:${line.newLineNumber}`))
+      || (findKey !== null && diffLineKey(line) === findKey)
+      || (focusStart !== null && focusEnd !== null && (
+        focusTarget!.side === 'old'
+          ? line.oldLineNumber !== null && line.oldLineNumber >= focusStart && line.oldLineNumber <= focusEnd
+          : (line.newLineNumber !== null && line.newLineNumber >= focusStart && line.newLineNumber <= focusEnd)
+            || (line.type === 'delete' && line.oldLineNumber !== null && line.oldLineNumber >= focusStart && line.oldLineNumber <= focusEnd)
+      )));
+  };
 
   const total = file.additions + file.deletions;
   const addBlocks = total > 0 ? Math.round((file.additions / total) * Math.min(5, total)) : 0;
@@ -956,7 +1044,7 @@ function FileCard(props: FileCardProps) {
                   return block;
                 }
                 return (
-                  <LazySlice key={unit.key} rows={sliceRowCount(unit.hunk.lines, fileViewMode === 'split') + (unit.first && !isWholeFileHunk(unit.hunk) ? 1 : 0)} pinned={isPinnedSlice(unit.hunk)}>
+                  <LazySlice key={unit.key} rows={sliceRowCount(unit.hunk.lines, fileViewMode === 'split') + (unit.first && !isWholeFileHunk(unit.hunk) ? 1 : 0)} pinned={isPinnedSlice(unit)}>
                     {block}
                   </LazySlice>
                 );

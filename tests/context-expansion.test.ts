@@ -3,6 +3,9 @@ import type { DiffHunk } from '@/lib/diff-parser';
 import {
   computeGaps,
   createContextLines,
+  expandGapToInclude,
+  gapHidesRange,
+  gapsNeedingExpansion,
   getExpandRange,
   type ExpandableGap,
 } from '../src/lib/context-expansion';
@@ -276,5 +279,101 @@ describe('getExpandRange', () => {
       const rangeUp = getExpandRange(gap, 'up', { fromTop: 20, fromBottom: 20 });
       expect(rangeUp).toEqual({ oldStart: 61, oldEnd: 80 });
     });
+  });
+});
+
+describe('expandGapToInclude', () => {
+  const fileLines = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`);
+
+  it('expands a top gap upward with padding and keeps distant top lines hidden', () => {
+    const topGap: ExpandableGap = {
+      id: 'top',
+      position: 'top',
+      oldStart: 1,
+      oldEnd: 99,
+      newStart: 1,
+      newEnd: 99,
+      totalLines: 99,
+    };
+
+    const expanded = expandGapToInclude(topGap, undefined, fileLines, 40, 50, 'new');
+    expect(expanded).not.toBeNull();
+    expect(expanded!.fromTop).toBe(0);
+    expect(expanded!.fromBottom).toBe(65); // lines 35..99
+    expect(expanded!.linesFromBottom[0].newLineNumber).toBe(35);
+    expect(expanded!.linesFromBottom[expanded!.linesFromBottom.length - 1].newLineNumber).toBe(99);
+    expect(gapHidesRange(topGap, expanded!, 40, 50, 'new')).toBe(false);
+    expect(gapHidesRange(topGap, expanded!, 10, 15, 'new')).toBe(true);
+  });
+
+  it('expands all of a top gap when target is close to line 1', () => {
+    const topGap: ExpandableGap = {
+      id: 'top',
+      position: 'top',
+      oldStart: 1,
+      oldEnd: 50,
+      newStart: 1,
+      newEnd: 50,
+      totalLines: 50,
+    };
+
+    const expanded = expandGapToInclude(topGap, undefined, fileLines, 5, 10, 'new');
+    expect(expanded!.fromTop).toBe(50);
+    expect(expanded!.fromBottom).toBe(0);
+    expect(expanded!.linesFromTop).toHaveLength(50);
+  });
+
+  it('expands a bottom gap downward with new-side offset', () => {
+    const bottomGap: ExpandableGap = {
+      id: 'bottom',
+      position: 'bottom',
+      oldStart: 21,
+      oldEnd: 200,
+      newStart: 31,
+      newEnd: 210,
+      totalLines: 180,
+    };
+
+    const expanded = expandGapToInclude(bottomGap, undefined, fileLines, 40, 45, 'new');
+    expect(expanded).not.toBeNull();
+    expect(expanded!.fromTop).toBe(20); // new 31..50 (old 21..40)
+    expect(expanded!.linesFromTop[0]).toMatchObject({ oldLineNumber: 21, newLineNumber: 31 });
+    expect(expanded!.linesFromTop[expanded!.linesFromTop.length - 1]).toMatchObject({ oldLineNumber: 40, newLineNumber: 50 });
+  });
+
+  it('expands a between gap from whichever edge is nearer', () => {
+    const between: ExpandableGap = {
+      id: 'between-0',
+      position: 'between',
+      oldStart: 21,
+      oldEnd: 199,
+      newStart: 21,
+      newEnd: 199,
+      totalLines: 179,
+    };
+
+    const nearTop = expandGapToInclude(between, undefined, fileLines, 30, 45, 'new');
+    expect(nearTop!.fromTop).toBe(30); // 21..50
+    expect(nearTop!.fromBottom).toBe(0);
+
+    const nearBottom = expandGapToInclude(between, undefined, fileLines, 180, 190, 'new');
+    expect(nearBottom!.fromTop).toBe(0);
+    expect(nearBottom!.fromBottom).toBe(25); // 175..199
+  });
+
+  it('returns null when target is already expanded or outside the gap', () => {
+    const between: ExpandableGap = {
+      id: 'between-0',
+      position: 'between',
+      oldStart: 21,
+      oldEnd: 100,
+      newStart: 21,
+      newEnd: 100,
+      totalLines: 80,
+    };
+    const first = expandGapToInclude(between, undefined, fileLines, 25, 30, 'new')!;
+    expect(expandGapToInclude(between, first, fileLines, 25, 30, 'new')).toBeNull();
+    expect(gapsNeedingExpansion([between], new Map([[between.id, first]]), 25, 30, 'new')).toEqual([]);
+    expect(gapsNeedingExpansion([between], new Map([[between.id, first]]), 60, 70, 'new')).toEqual([between]);
   });
 });
