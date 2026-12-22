@@ -10,6 +10,6 @@ Summarize the changes in {{view}} for a reviewer (ref `{{ref}}`, for tool calls 
    - **Overview** — one or two sentences: what this change does and why.
    - **Changes by area** — group files by area (e.g. backend, frontend, tests, config, docs). For each area, bullet the meaningful changes with file paths. Collapse mechanical changes (renames, formatting) into a single line.
    - **Behaviour changes** — anything user-visible, API/contract changes, migrations, new config or dependencies.
-   - **Worth a closer look** — risky or subtle spots a reviewer should focus on, with `path:line`.
+   - **Worth a closer look** — risky or subtle spots a reviewer should focus on, with the full path and line as inline code (`src/cart.ts:12`).
 
 Be concise and factual; no filler, no praise. Do not leave review comments and do not edit files.

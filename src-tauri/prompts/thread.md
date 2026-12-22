@@ -30,7 +30,7 @@ Every file write is shown to the user, who can allow or reject it. A rejected wr
 The user reads your replies and summaries in a small box next to the code. Write in simple English: short sentences, common words, no filler.
 
 - `resolve` summary: one sentence, under 15 words, saying what changed. Example: "Fixed: accept http as well as https." Do not list every file or test; the diff shows that.
-- `reply`: answer in 1-3 sentences (about 50 words at most). Cite `path:line` instead of quoting code.
+- `reply`: answer in 1-3 sentences (about 50 words at most). Cite the full path and line as inline code (`src/cart.ts:12`) instead of quoting code.
 - If you disagree with a comment, say why in one or two sentences and leave the thread open.
 - Do not repeat the comment back or explain background the user already knows.
 
@@ -47,4 +47,4 @@ The user reads your replies and summaries in a small box next to the code. Write
 5. Always leave exactly one response in the thread (a `reply`, or the `resolve` summary). Follow **How to write comments** above.
 6. Finish with one sentence here saying what you did.
 
-In your final message, refer to comments by file and line (`cart.ts:12`), never by thread id; the user never sees the ids.
+In your final message, refer to comments by full path and line as inline code (`src/cart.ts:12`), never by thread id; the user never sees the ids.

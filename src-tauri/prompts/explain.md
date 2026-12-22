@@ -11,4 +11,4 @@ Cover, in this order and only as far as it is useful:
 3. **How it connects** — what it depends on, and who depends on it. Search for callers and importers; list the important call sites with `path:line`.
 4. **Things to watch** — non-obvious behaviour, invariants, side effects, error handling, or anything surprising a reviewer should know.
 
-Read the actual code before explaining; cite `path:line` for concrete claims. Be concise — prefer short sections and bullet points over prose. Do not edit files.
+Read the actual code before explaining; cite `path:line` for concrete claims. Write each citation as inline code holding only the full repository-relative path and line (`path/to/file.ts:42`, or `path/to/file.ts:30-45` for a range), repeating the path every time: Diffity turns that form into a link. Be concise — prefer short sections and bullet points over prose. Do not edit files.

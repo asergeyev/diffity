@@ -8,7 +8,6 @@ import {
   parseWholeFileRef,
   rehypeFileRefHrefs,
   rehypeFileRefs,
-  splitFileRefs,
 } from '../src/lib/file-refs';
 import rehypeSanitize from 'rehype-sanitize';
 
@@ -50,124 +49,38 @@ describe('buildFileRefIndex', () => {
   });
 });
 
-describe('splitFileRefs', () => {
-  it('links repo-relative paths with line ranges, single lines, columns and #L fragments', () => {
-    expect(splitFileRefs('See lib/parser/types.go:30-45 for details.', index)).toEqual([
-      { text: 'See ', ref: null },
-      { text: 'lib/parser/types.go:30-45', ref: { path: 'lib/parser/types.go', line: 30, endLine: 45 } },
-      { text: ' for details.', ref: null },
-    ]);
-
-    expect(splitFileRefs('Check lib/parser/types.go:30–45 and lib/parser/ast.go:12:4.', index)).toEqual([
-      { text: 'Check ', ref: null },
-      { text: 'lib/parser/types.go:30–45', ref: { path: 'lib/parser/types.go', line: 30, endLine: 45 } },
-      { text: ' and ', ref: null },
-      { text: 'lib/parser/ast.go:12:4', ref: { path: 'lib/parser/ast.go', line: 12 } },
-      { text: '.', ref: null },
-    ]);
-
-    expect(splitFileRefs('Look at lib/parser/types.go#L30-L45 and lib/parser/types.go#L10.', index)).toEqual([
-      { text: 'Look at ', ref: null },
-      { text: 'lib/parser/types.go#L30-L45', ref: { path: 'lib/parser/types.go', line: 30, endLine: 45 } },
-      { text: ' and ', ref: null },
-      { text: 'lib/parser/types.go#L10', ref: { path: 'lib/parser/types.go', line: 10 } },
-      { text: '.', ref: null },
-    ]);
-
-    expect(splitFileRefs('Ranges: types.go:30:12-45:20, types.go:30-30, types.go:45-30, types.go:0.', index)).toEqual([
-      { text: 'Ranges: ', ref: null },
-      { text: 'types.go:30:12-45:20', ref: { path: 'lib/parser/types.go', line: 30, endLine: 45 } },
-      { text: ', ', ref: null },
-      { text: 'types.go:30-30', ref: { path: 'lib/parser/types.go', line: 30 } },
-      { text: ', ', ref: null },
-      { text: 'types.go:45-30', ref: { path: 'lib/parser/types.go', line: 45 } },
-      { text: ', types.go:0.', ref: null },
-    ]);
-  });
-
-  it('links bare paths without line numbers to the top of the file', () => {
-    expect(splitFileRefs('Edit lib/parser/types.go first.', index)).toEqual([
-      { text: 'Edit ', ref: null },
-      { text: 'lib/parser/types.go', ref: { path: 'lib/parser/types.go' } },
-      { text: ' first.', ref: null },
-    ]);
-  });
-
-  it('resolves suffix and ambiguous basenames to the first match (preferring diff files)', () => {
-    expect(splitFileRefs('parser/types.go:15 and entrypoint.go:7 and entrypoint.go', index)).toEqual([
-      { text: 'parser/types.go:15', ref: { path: 'lib/parser/types.go', line: 15 } },
-      { text: ' and ', ref: null },
-      { text: 'entrypoint.go:7', ref: { path: 'cmd/api/entrypoint.go', line: 7 } },
-      { text: ' and ', ref: null },
-      { text: 'entrypoint.go', ref: { path: 'cmd/api/entrypoint.go' } },
-    ]);
-
-    const treeOnly = buildFileRefIndex(REPO, [], ['pkg/a/entrypoint.go', 'pkg/b/entrypoint.go'])!;
-    expect(splitFileRefs('See entrypoint.go:9', treeOnly)).toEqual([
-      { text: 'See ', ref: null },
-      { text: 'entrypoint.go:9', ref: { path: 'pkg/a/entrypoint.go', line: 9 } },
-    ]);
-  });
-
-  it('strips ./, git a/b/ prefixes and repo-root absolute paths', () => {
-    expect(splitFileRefs('./lib/parser/types.go:3 a/lib/parser/ast.go:4 /Users/dev/project/lib/parser/types.go:5', index)).toEqual([
-      { text: './lib/parser/types.go:3', ref: { path: 'lib/parser/types.go', line: 3 } },
-      { text: ' ', ref: null },
-      { text: 'a/lib/parser/ast.go:4', ref: { path: 'lib/parser/ast.go', line: 4 } },
-      { text: ' ', ref: null },
-      { text: '/Users/dev/project/lib/parser/types.go:5', ref: { path: 'lib/parser/types.go', line: 5 } },
-    ]);
-  });
-
-  it('handles surrounding brackets, quotes, punctuation and framework route brackets', () => {
-    expect(splitFileRefs('(lib/parser/types.go:30-45): see [src/app/users/[id]/page.tsx:10] and (src/app/(auth)/login/page.tsx:12).', index)).toEqual([
-      { text: '(', ref: null },
-      { text: 'lib/parser/types.go:30-45', ref: { path: 'lib/parser/types.go', line: 30, endLine: 45 } },
-      { text: '): see [', ref: null },
-      { text: 'src/app/users/[id]/page.tsx:10', ref: { path: 'src/app/users/[id]/page.tsx', line: 10 } },
-      { text: '] and (', ref: null },
-      { text: 'src/app/(auth)/login/page.tsx:12', ref: { path: 'src/app/(auth)/login/page.tsx', line: 12 } },
-      { text: ').', ref: null },
-    ]);
-  });
-
-  it('avoids false positives on URLs, unrelated paths, timestamps, and extensionless words in prose', () => {
-    const text = 'Check LICENSE and test at 12:30-45 or https://example.com/lib/parser/types.go:30 or /etc/hosts or wrong/types.go:10.';
-    expect(splitFileRefs(text, index)).toEqual([{ text, ref: null }]);
-  });
-
-  it('links bare :N references that follow a file reference to that file, until another word ends the chain', () => {
-    const path = 'lib/parser/types.go';
-    expect(splitFileRefs('See types.go:152, :192, :186-190; and (:200), then :300.', index)).toEqual([
-      { text: 'See ', ref: null },
-      { text: 'types.go:152', ref: { path, line: 152 } },
-      { text: ', ', ref: null },
-      { text: ':192', ref: { path, line: 192 } },
-      { text: ', ', ref: null },
-      { text: ':186-190', ref: { path, line: 186, endLine: 190 } },
-      { text: '; and (', ref: null },
-      { text: ':200', ref: { path, line: 200 } },
-      { text: '), then :300.', ref: null },
-    ]);
-    expect(splitFileRefs('Lines :192 and :193, :0.', index)).toEqual([{ text: 'Lines :192 and :193, :0.', ref: null }]);
-  });
-
-  it('links extensionless files when given a path or line number', () => {
-    expect(splitFileRefs('See Makefile:12 and scripts/test.', index)).toEqual([
-      { text: 'See ', ref: null },
-      { text: 'Makefile:12', ref: { path: 'Makefile', line: 12 } },
-      { text: ' and ', ref: null },
-      { text: 'scripts/test', ref: { path: 'scripts/test' } },
-      { text: '.', ref: null },
-    ]);
-  });
-});
-
 describe('parseWholeFileRef', () => {
-  it('handles spaces and root extensionless filenames in inline code', () => {
-    expect(parseWholeFileRef('src/my file.ts:12-20', index)).toEqual({ path: 'src/my file.ts', line: 12, endLine: 20 });
-    expect(parseWholeFileRef('Makefile', index)).toEqual({ path: 'Makefile' });
-    expect(parseWholeFileRef('test', index)).toBeNull();
+  const types = 'lib/parser/types.go';
+
+  it.each([
+    ['lib/parser/types.go', { path: types }],
+    ['lib/parser/types.go:30', { path: types, line: 30 }],
+    ['lib/parser/types.go:30-45', { path: types, line: 30, endLine: 45 }],
+    ['lib/parser/types.go:30–45', { path: types, line: 30, endLine: 45 }],
+    ['lib/parser/types.go:30:12-45:20', { path: types, line: 30, endLine: 45 }],
+    ['lib/parser/types.go#L30-L45', { path: types, line: 30, endLine: 45 }],
+    ['lib/parser/types.go:30-30', { path: types, line: 30 }],
+    ['lib/parser/types.go:45-30', { path: types, line: 45 }],
+    ['./lib/parser/types.go:3', { path: types, line: 3 }],
+    ['a/lib/parser/types.go:4', { path: types, line: 4 }],
+    ['/Users/dev/project/lib/parser/types.go:5', { path: types, line: 5 }],
+    ['parser/types.go:15', { path: types, line: 15 }],
+    ['src/app/users/[id]/page.tsx:10', { path: 'src/app/users/[id]/page.tsx', line: 10 }],
+    ['src/my file.ts:12-20', { path: 'src/my file.ts', line: 12, endLine: 20 }],
+    ['Makefile', { path: 'Makefile' }],
+  ])('resolves %s', (text, ref) => {
+    expect(parseWholeFileRef(text, index)).toEqual(ref);
+  });
+
+  it.each(['test', ':42', 'types.go:0', '12:30-45', '/etc/hosts', '../types.go', 'wrong/types.go:10', 'https://example.com/lib/parser/types.go:30'])(
+    'ignores %s',
+    (text) => {
+      expect(parseWholeFileRef(text, index)).toBeNull();
+    },
+  );
+
+  it('resolves an ambiguous basename to the first match, preferring diff files', () => {
+    expect(parseWholeFileRef('entrypoint.go:7', index)).toEqual({ path: 'cmd/api/entrypoint.go', line: 7 });
   });
 });
 
@@ -244,7 +157,7 @@ describe('rehypeFileRefs', () => {
     children?: TestHastNode[];
   }
 
-  it('transforms inline code and prose while skipping pre, a and mention spans', () => {
+  it('links inline code, leaving prose, pre and a alone', () => {
     const tree: TestHastNode = {
       type: 'root',
       children: [
@@ -270,7 +183,9 @@ describe('rehypeFileRefs', () => {
           type: 'element',
           tagName: 'a',
           properties: { href: 'https://example.com' },
-          children: [{ type: 'text', value: 'lib/parser/types.go:30-45' }],
+          children: [
+            { type: 'element', tagName: 'code', properties: {}, children: [{ type: 'text', value: 'lib/parser/types.go:30-45' }] },
+          ],
         },
       ],
     };
@@ -284,92 +199,9 @@ describe('rehypeFileRefs', () => {
       properties: { href: fileRefHref({ path: 'lib/parser/types.go', line: 30, endLine: 45 }, true) },
       children: [{ type: 'text', value: 'lib/parser/types.go:30-45' }],
     });
-    expect(p.children![3]).toEqual({
-      type: 'element',
-      tagName: 'a',
-      properties: { href: fileRefHref({ path: 'cmd/api/entrypoint.go', line: 10 }, false) },
-      children: [{ type: 'text', value: 'entrypoint.go:10' }],
-    });
+    expect(p.children![2]).toEqual({ type: 'text', value: ' and entrypoint.go:10' });
     // pre and a remain untouched
     expect(tree.children![1].children![0].tagName).toBe('code');
-    expect(tree.children![2].children![0]).toEqual({ type: 'text', value: 'lib/parser/types.go:30-45' });
-  });
-
-  it('links multiple refs inside one inline code span and href-less anchors', () => {
-    const tree: TestHastNode = {
-      type: 'root',
-      children: [
-        {
-          type: 'element',
-          tagName: 'p',
-          properties: {},
-          children: [
-            { type: 'element', tagName: 'code', properties: {}, children: [{ type: 'text', value: 'lib/parser/types.go:30-45, lib/parser/ast.go:12' }] },
-            { type: 'element', tagName: 'a', properties: {}, children: [{ type: 'text', value: 'types.go:30-45' }] },
-          ],
-        },
-      ],
-    };
-
-    rehypeFileRefs(index)()(tree);
-
-    const p = tree.children![0];
-    const code = p.children![0];
-    expect(code.tagName).toBe('code');
-    expect(code.children).toEqual([
-      {
-        type: 'element',
-        tagName: 'a',
-        properties: { href: fileRefHref({ path: 'lib/parser/types.go', line: 30, endLine: 45 }, false) },
-        children: [{ type: 'text', value: 'lib/parser/types.go:30-45' }],
-      },
-      { type: 'text', value: ', ' },
-      {
-        type: 'element',
-        tagName: 'a',
-        properties: { href: fileRefHref({ path: 'lib/parser/ast.go', line: 12 }, false) },
-        children: [{ type: 'text', value: 'lib/parser/ast.go:12' }],
-      },
-    ]);
-    expect(p.children![1].properties).toEqual({
-      href: fileRefHref({ path: 'lib/parser/types.go', line: 30, endLine: 45 }, false),
-    });
-  });
-
-  it('carries a :N chain across inline code and emphasis, but not into the next paragraph', () => {
-    const code = (value: string): TestHastNode => ({ type: 'element', tagName: 'code', properties: {}, children: [{ type: 'text', value }] });
-    const tree: TestHastNode = {
-      type: 'root',
-      children: [
-        {
-          type: 'element',
-          tagName: 'p',
-          properties: {},
-          children: [
-            code('types.go:152'),
-            { type: 'text', value: ', ' },
-            code(':192'),
-            { type: 'text', value: ', ' },
-            { type: 'element', tagName: 'strong', properties: {}, children: [{ type: 'text', value: ':186' }] },
-            { type: 'text', value: '.' },
-          ],
-        },
-        { type: 'element', tagName: 'p', properties: {}, children: [{ type: 'text', value: ':200' }] },
-      ],
-    };
-
-    rehypeFileRefs(index)()(tree);
-
-    const link = (value: string, line: number, isCode: boolean): TestHastNode => ({
-      type: 'element',
-      tagName: 'a',
-      properties: { href: fileRefHref({ path: 'lib/parser/types.go', line }, isCode) },
-      children: [{ type: 'text', value }],
-    });
-    const [first, second] = tree.children!;
-    expect(first.children![0]).toEqual(link('types.go:152', 152, true));
-    expect(first.children![2]).toEqual(link(':192', 192, true));
-    expect(first.children![4].children).toEqual([link(':186', 186, false)]);
-    expect(second.children).toEqual([{ type: 'text', value: ':200' }]);
+    expect(tree.children![2].children![0].tagName).toBe('code');
   });
 });
