@@ -349,6 +349,14 @@ export interface ClearedReview {
   threads: ThreadSnapshot[];
   viewed: ViewedFile[];
   guide: Guide | null;
+  summaryDraft?: SummaryDraft | null;
+}
+
+export interface SummaryDraft {
+  sessionId: string;
+  body: string;
+  agentName: string;
+  createdAt: string;
 }
 
 export interface NewThread {
@@ -588,7 +596,7 @@ export type AgentEvent =
   | { type: 'toolCall'; id: string; title: string; kind: string; status: string; locations: string[] }
   | { type: 'toolCallUpdate'; id: string; status: string; title?: string; kind?: string; locations?: string[] }
   | { type: 'plan'; entries: PlanEntry[] }
-  | { type: 'permissionRequest'; requestId: string; title: string; options: PermissionOption[]; diff?: PermissionDiff }
+  | { type: 'permissionRequest'; requestId: string; title: string; options: PermissionOption[]; diff?: PermissionDiff; tool?: string }
   | { type: 'done'; stopReason: string }
   | { type: 'error'; code?: string; message: string }
   /** Another turn holds the project's working tree (from another window); this one starts after it. */
@@ -785,6 +793,11 @@ export interface RepoThread {
   otherBranch?: string;
   /** Left on uncommitted changes before those were kept per branch, so which branch it belongs to is unknown. */
   unassigned?: boolean;
+}
+
+export interface PrRefreshedPayload {
+  repoPath: string;
+  number: number;
 }
 
 export interface ThreadsChangedPayload {

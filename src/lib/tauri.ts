@@ -69,6 +69,8 @@ import type {
   ThreadSnapshot,
   ClearedReview,
   ThreadStatus,
+  PrRefreshedPayload,
+  SummaryDraft,
   ThreadsChangedPayload,
   TreeEntry,
   ViewedFile,
@@ -236,6 +238,8 @@ export const submitReview = (sessionId: string, body?: string | null, verdict?: 
 export const discardReview = (sessionId: string) => invoke<void>('discard_review', { sessionId });
 export const listViewed = (sessionId: string) => invoke<ViewedFile[]>('list_viewed', { sessionId });
 export const getGuide = (sessionId: string) => invoke<Guide | null>('get_guide', { sessionId });
+export const getSummaryDraft = (sessionId: string) => invoke<SummaryDraft | null>('get_summary_draft', { sessionId });
+export const deleteSummaryDraft = (sessionId: string, createdAt: string) => invoke<void>('delete_summary_draft', { sessionId, createdAt });
 export const deleteGuide = (sessionId: string) => invoke<void>('delete_guide', { sessionId });
 export const setViewed = (sessionId: string, filePath: string, contentHash: string, viewed: boolean, ref: string | null) =>
   invoke<void>('set_viewed', { sessionId, filePath, contentHash, viewed, ref });
@@ -343,6 +347,8 @@ export const githubSetResolved = (threadId: string, resolved: boolean) =>
 // events
 export const onRepoChanged = (handler: (payload: RepoChangedPayload) => void): Promise<UnlistenFn> =>
   listen<RepoChangedPayload>('repo-changed', (event) => handler(event.payload));
+export const onPrRefreshed = (handler: (payload: PrRefreshedPayload) => void): Promise<UnlistenFn> =>
+  listen<PrRefreshedPayload>('pr-refreshed', (event) => handler(event.payload));
 export const onThreadsChanged = (handler: (payload: ThreadsChangedPayload) => void): Promise<UnlistenFn> =>
   listen<ThreadsChangedPayload>('threads-changed', (event) => handler(event.payload));
 export const onTasksChanged = (handler: (payload: { repoPath: string }) => void): Promise<UnlistenFn> =>
